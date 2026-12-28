@@ -1,3 +1,4 @@
+
 package me.kctops6.mossclump;
 
 import net.minecraft.core.BlockPos;
@@ -11,50 +12,61 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
-@Mod.EventBusSubscriber(modid = "mossclump")
+@Mod.EventBusSubscriber(modid = MossClump.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public class ModEvents {
-
     @SubscribeEvent
     public static void onBlockRightClick(PlayerInteractEvent.RightClickBlock event) {
+        if (event.isCanceled()) return;
         Level level = event.getLevel();
         BlockPos pos = event.getPos();
         BlockState state = level.getBlockState(pos);
         ItemStack stack = event.getItemStack();
         Player player = event.getEntity();
-        if (stack.is(Items.SHEARS)) {
-            Block targetBlock = getCleanVariant(state.getBlock());
-            if (targetBlock != null) {
-                if (!level.isClientSide) {
-                    BlockState newState = targetBlock.defaultBlockState();
-                    if (state.hasProperty(BlockStateProperties.HORIZONTAL_FACING)) {
-                        newState = newState.setValue(BlockStateProperties.HORIZONTAL_FACING, state.getValue(BlockStateProperties.HORIZONTAL_FACING));
-                    }
-                    if (state.hasProperty(BlockStateProperties.HALF)) {
-                        newState = newState.setValue(BlockStateProperties.HALF, state.getValue(BlockStateProperties.HALF));
-                    }
-                    if (state.hasProperty(BlockStateProperties.SLAB_TYPE)) {
-                        newState = newState.setValue(BlockStateProperties.SLAB_TYPE, state.getValue(BlockStateProperties.SLAB_TYPE));
-                    }
-                    if (state.hasProperty(BlockStateProperties.WATERLOGGED)) {
-                        newState = newState.setValue(BlockStateProperties.WATERLOGGED, state.getValue(BlockStateProperties.WATERLOGGED));
-                    }
-                    level.setBlockAndUpdate(pos, newState);
-                    int count = level.random.nextInt(4) + 1;
-                    Block.popResource(level, pos, new ItemStack(ModItems.MOSS_CLUMP.get(), count));
-                    level.playSound(null, pos, SoundEvents.SHEEP_SHEAR, SoundSource.BLOCKS, 1.0F, 1.0F);
-                    stack.hurtAndBreak(1, player, (p) -> p.broadcastBreakEvent(event.getHand()));
-                }
-                event.setCanceled(true);
-                event.setCancellationResult(InteractionResult.sidedSuccess(level.isClientSide));
-            }
+        if (!stack.is(Items.SHEARS) || player.isSpectator()) return;
+        Block targetBlock = getCleanVariant(state.getBlock());
+        if (targetBlock == null) return;
+        if (level.isClientSide) {
+            event.setCanceled(true);
+            event.setCancellationResult(InteractionResult.SUCCESS);
+            return;
         }
+        BlockState newState = copySharedProperties(state, targetBlock.defaultBlockState());
+        if (!level.setBlock(pos, newState, Block.UPDATE_ALL)) return;
+        int count = level.random.nextInt(4) + 1;
+        Block.popResource(level, pos, new ItemStack(ModItems.MOSS_CLUMP.get(), count));
+        level.playSound(null, pos, SoundEvents.SHEEP_SHEAR, SoundSource.BLOCKS, 1.0F, 1.0F);
+        stack.hurtAndBreak(1, player, brokenPlayer -> brokenPlayer.broadcastBreakEvent(event.getHand()));
+        event.setCanceled(true);
+        event.setCancellationResult(InteractionResult.CONSUME);
     }
 
+    /**
+     * Copies all properties shared between two block states.
+     */
+    private static BlockState copySharedProperties(BlockState original, BlockState replacement) {
+        BlockState result = replacement;
+        for (Property<?> property : original.getProperties()) {
+            result = copyProperty(original, result, property);
+        }
+        return result;
+    }
+
+    /**
+     * Copies an individual compatible property.
+     */
+    private static <T extends Comparable<T>> BlockState copyProperty(BlockState original, BlockState replacement, Property<T> property) {
+        if (original.hasProperty(property) && replacement.hasProperty(property)) return replacement.setValue(property, original.getValue(property));
+        return replacement;
+    }
+
+    /**
+     * Returns the clean equivalent of a supported mossy block.
+     */
     private static Block getCleanVariant(Block block) {
         if (block == Blocks.MOSSY_COBBLESTONE) return Blocks.COBBLESTONE;
         if (block == Blocks.MOSSY_STONE_BRICKS) return Blocks.STONE_BRICKS;
